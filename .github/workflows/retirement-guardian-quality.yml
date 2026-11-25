@@ -84,6 +84,13 @@ jobs:
                 const unlabeled = await page.locator('input,select').evaluateAll(els=>
                   els.filter(el=>!el.labels?.length).map(el=>el.id));
                 assert.deepEqual(unlabeled,[], 'Unlabelled form controls '+width);
+                await page.locator('#t_name').focus();
+                assert.equal(await page.locator('#t_name').evaluate(el=>el.matches(':focus-visible')),true);
+                const fieldOutline = await page.locator('#t_name').evaluate(el=>({
+                  style:getComputedStyle(el).outlineStyle,width:parseFloat(getComputedStyle(el).outlineWidth)
+                }));
+                assert.notEqual(fieldOutline.style,'none','Text input keyboard focus must be visible');
+                assert(fieldOutline.width>=3,'Text input keyboard focus outline must be at least 3px');
                 await page.locator('#t_name').fill('Example Contact');
                 await page.locator('#tab-timeline').click();
                 assert.equal(new URL(page.url()).hash,'#timeline');
