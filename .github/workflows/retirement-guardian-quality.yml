@@ -77,6 +77,10 @@ jobs:
                 const page = await browser.newPage({viewport:{width,height:820},colorScheme:scheme});
                 const errors=[];
                 page.on('pageerror',e=>errors.push(String(e)));
+                await page.goto('http://127.0.0.1:8765/#%E0%A4%A');
+                await page.locator('#advisors').waitFor({state:'visible'});
+                assert.equal(await page.locator('#tab-advisors').getAttribute('aria-selected'),'true');
+                assert.deepEqual(errors,[],'Malformed URL hash must not throw');
                 await page.goto('http://127.0.0.1:8765/#contacts');
                 await page.locator('#contacts').waitFor({state:'visible'});
                 assert.equal(await page.locator('#tab-contacts').getAttribute('aria-selected'),'true');

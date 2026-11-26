@@ -369,7 +369,9 @@ guardianTabs.forEach((tab, index) => {
   });
 });
 function restoreGuardianTabFromUrl() {
-  const id = decodeURIComponent(location.hash.slice(1));
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); }
+  catch { id = 'advisors'; }
   activateGuardianTab(guardianTabIds.has(id) ? id : 'advisors');
 }
 window.addEventListener('popstate', restoreGuardianTabFromUrl);
