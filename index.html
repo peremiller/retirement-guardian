@@ -331,7 +331,9 @@ const store = {
     try {
       const raw = localStorage.getItem('rg_'+k);
       if (raw !== null && !savedRecordHasExpectedShape(k,JSON.parse(raw))) throw new Error('Unexpected stored record');
-      localStorage.setItem('rg_'+k,JSON.stringify(v));
+      const serialized = JSON.stringify(v);
+      localStorage.setItem('rg_'+k,serialized);
+      if (localStorage.getItem('rg_'+k) !== serialized) throw new Error('Storage write not verified');
       return true;
     } catch (error) { warnAboutBrowserStorage(); return false; }
   }
