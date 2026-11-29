@@ -155,6 +155,22 @@ jobs:
               const errors=[];
               page.on('pageerror',e=>errors.push(String(e)));
               await page.goto('http://127.0.0.1:8766/');
+              // Exercise actual designation print handler when the browser blocks its popup.
+              await page.goto('http://127.0.0.1:8766/#contacts');
+              await page.locator('#t_name').fill('Synthetic contact');
+              await page.locator('#c_save').click();
+              const originalContact=await page.evaluate(()=>localStorage.getItem('rg_contacts'));
+              assert(originalContact,'Synthetic contact must be saved');
+              const dialogs=[];
+              page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+              await page.evaluate(()=>{window.open=()=>null;});
+              await page.locator('#c_print').focus();
+              await page.keyboard.press('Enter');
+              assert.equal(dialogs.length,1,'Blocked popup must report a recoverable error');
+              assert(dialogs[0].includes('saved records are unchanged'));
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_contacts')),originalContact);
+              assert.deepEqual(errors,[],'Blocked print must not throw');
+              await page.goto('http://127.0.0.1:8766/');
               await page.evaluate(()=>localStorage.setItem('rg_advisors','{unreadable'));
               await page.reload();
               await page.locator('#storage-warning').waitFor({state:'visible'});

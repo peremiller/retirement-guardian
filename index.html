@@ -536,6 +536,7 @@ function renderSummary(c){
 $('#c_print').onclick=()=>{
   const card=$('#printcard'); if(!card){alert('Save your designations first.');return;}
   const w=window.open('','_blank');
+  if(!w){alert('Allow pop-ups for this site, then try printing again. Your saved records are unchanged.');return;}
   w.document.write('<title>Designation Summary</title><body style="font-family:sans-serif;padding:30px;color:#111">'
     +'<h2>Retirement Guardian — Designation Summary</h2>'+card.innerHTML.replace(/var\(--[^)]+\)/g,'#444')+'</body>');
   w.document.close(); w.print();
