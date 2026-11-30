@@ -171,6 +171,17 @@ jobs:
               assert.equal(await page.evaluate(()=>localStorage.getItem('rg_contacts')),originalContact);
               assert.deepEqual(errors,[],'Blocked print must not throw');
               await page.goto('http://127.0.0.1:8766/');
+              await page.locator('#a_name').fill('Synthetic advisor');
+              await page.locator('#a_save').click();
+              const originalAdvisor=await page.evaluate(()=>localStorage.getItem('rg_advisors'));
+              assert(originalAdvisor,'Synthetic advisor must be saved');
+              await page.evaluate(()=>{window.open=()=>null;});
+              await page.locator('#a_export').focus();
+              await page.keyboard.press('Enter');
+              assert.equal(dialogs.length,2,'Blocked advisor export must report a recoverable error');
+              assert(dialogs[1].includes('saved records are unchanged'));
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_advisors')),originalAdvisor);
+              assert.deepEqual(errors,[],'Blocked export must not throw');
               await page.evaluate(()=>localStorage.setItem('rg_advisors','{unreadable'));
               await page.reload();
               await page.locator('#storage-warning').waitFor({state:'visible'});
