@@ -48,6 +48,7 @@ jobs:
           assert(html.includes("const guardianTabs = $$('.tab');"), 'Tab controls must be collected with querySelectorAll');
           assert(html.includes("$$('.tabpane').forEach"), 'All tabpanels must be toggled, not only the first');
           assert(html.includes('restoreGuardianTabFromUrl'));
+          assert(html.includes('aria-label="Remove advisor ${esc(a.name)}"'), 'Advisor remove buttons must identify each saved record');
           assert(html.includes("localStorage.getItem('rg_'+k)"));
           assert(html.includes("localStorage.setItem('rg_'+k"));
           JS
@@ -76,6 +77,10 @@ jobs:
                 const page = await browser.newPage({viewport:{width,height:820},colorScheme:scheme});
                 const errors=[];
                 page.on('pageerror',e=>errors.push(String(e)));
+                await page.goto('http://127.0.0.1:8765/#%E0%A4%A');
+                await page.locator('#advisors').waitFor({state:'visible'});
+                assert.equal(await page.locator('#tab-advisors').getAttribute('aria-selected'),'true');
+                assert.deepEqual(errors,[],'Malformed URL hash must not throw');
                 await page.goto('http://127.0.0.1:8765/#contacts');
                 await page.locator('#contacts').waitFor({state:'visible'});
                 assert.equal(await page.locator('#tab-contacts').getAttribute('aria-selected'),'true');
@@ -83,6 +88,13 @@ jobs:
                 const unlabeled = await page.locator('input,select').evaluateAll(els=>
                   els.filter(el=>!el.labels?.length).map(el=>el.id));
                 assert.deepEqual(unlabeled,[], 'Unlabelled form controls '+width);
+                await page.locator('#t_name').focus();
+                assert.equal(await page.locator('#t_name').evaluate(el=>el.matches(':focus-visible')),true);
+                const fieldOutline = await page.locator('#t_name').evaluate(el=>({
+                  style:getComputedStyle(el).outlineStyle,width:parseFloat(getComputedStyle(el).outlineWidth)
+                }));
+                assert.notEqual(fieldOutline.style,'none','Text input keyboard focus must be visible');
+                assert(fieldOutline.width>=3,'Text input keyboard focus outline must be at least 3px');
                 await page.locator('#t_name').fill('Example Contact');
                 await page.locator('#tab-timeline').click();
                 assert.equal(new URL(page.url()).hash,'#timeline');
@@ -100,6 +112,12 @@ jobs:
                 await page.locator('#tab-contacts').hover();
                 await page.locator('#tab-contacts').click();
                 assert.equal(await page.locator('#tab-contacts').getAttribute('aria-selected'),'true');
+                await page.locator('#tab-advisors').click();
+                await page.locator('#a_name').fill('A & "B"');
+                await page.locator('#a_save').click();
+                assert.equal(await page.locator('#a_list [data-del]').first().getAttribute('aria-label'), 'Remove advisor A & "B"');
+                await page.locator('#a_list [data-del]').first().click();
+                assert.equal(await page.locator('#a_list [data-del]').count(),0,'Removing the test advisor should preserve an empty saved list');
                 const overflow = await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
                 assert(overflow<=1,'Unexpected horizontal page overflow '+width+': '+overflow);
                 // A fresh tab avoids carrying focus from a prior hash-navigation test.
@@ -115,5 +133,77 @@ jobs:
                 await page.close();
               }
             } finally { await browser.close(); }
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          JS
+      - name: Test browser record recovery without overwriting stored data
+        run: |
+          python3 -m http.server 8766 --bind 127.0.0.1 >/tmp/guardian-storage-http.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8766/; then break; fi
+            sleep 0.25
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8766/
+          node - <<'JS'
+          const assert = require('node:assert/strict');
+          const {chromium} = require('playwright');
+          (async () => {
+            const browser=await chromium.launch({headless:true});
+            try {
+              const page=await browser.newPage({viewport:{width:390,height:800}});
+              const errors=[];
+              page.on('pageerror',e=>errors.push(String(e)));
+              await page.goto('http://127.0.0.1:8766/');
+              // Exercise actual designation print handler when the browser blocks its popup.
+              await page.goto('http://127.0.0.1:8766/#contacts');
+              await page.locator('#t_name').fill('Synthetic contact');
+              await page.locator('#c_save').click();
+              const originalContact=await page.evaluate(()=>localStorage.getItem('rg_contacts'));
+              assert(originalContact,'Synthetic contact must be saved');
+              const dialogs=[];
+              page.on('dialog',async dialog=>{dialogs.push(dialog.message());await dialog.accept();});
+              await page.evaluate(()=>{window.open=()=>null;});
+              await page.locator('#c_print').focus();
+              await page.keyboard.press('Enter');
+              assert.equal(dialogs.length,1,'Blocked popup must report a recoverable error');
+              assert(dialogs[0].includes('saved records are unchanged'));
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_contacts')),originalContact);
+              assert.deepEqual(errors,[],'Blocked print must not throw');
+              await page.goto('http://127.0.0.1:8766/');
+              await page.locator('#a_name').fill('Synthetic advisor');
+              await page.locator('#a_save').click();
+              const originalAdvisor=await page.evaluate(()=>localStorage.getItem('rg_advisors'));
+              assert(originalAdvisor,'Synthetic advisor must be saved');
+              await page.evaluate(()=>{window.open=()=>null;});
+              await page.locator('#a_export').focus();
+              await page.keyboard.press('Enter');
+              assert.equal(dialogs.length,2,'Blocked advisor export must report a recoverable error');
+              assert(dialogs[1].includes('saved records are unchanged'));
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_advisors')),originalAdvisor);
+              assert.deepEqual(errors,[],'Blocked export must not throw');
+              await page.evaluate(()=>localStorage.setItem('rg_advisors','{unreadable'));
+              await page.reload();
+              await page.locator('#storage-warning').waitFor({state:'visible'});
+              await page.locator('#a_name').fill('Unsaved advisor');
+              await page.locator('#a_save').click();
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_advisors')),'{unreadable');
+              assert.equal(await page.locator('#a_name').inputValue(),'Unsaved advisor');
+              await page.goto('http://127.0.0.1:8766/#contacts');
+              await page.evaluate(()=>localStorage.setItem('rg_contacts','{unreadable'));
+              await page.reload();
+              await page.locator('#t_name').fill('Unsaved contact');
+              await page.locator('#c_save').click();
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_contacts')),'{unreadable');
+              assert.equal(await page.locator('#t_name').inputValue(),'Unsaved contact');
+              await page.evaluate(()=>{
+                localStorage.removeItem('rg_contacts');
+                Storage.prototype.setItem=function(){throw new DOMException('Storage quota','QuotaExceededError');};
+              });
+              await page.locator('#c_save').click();
+              assert.equal(await page.evaluate(()=>localStorage.getItem('rg_contacts')),null);
+              assert.deepEqual(errors,[],'No browser errors on storage failure');
+              await page.close();
+            } finally {await browser.close();}
           })().catch(e=>{console.error(e);process.exitCode=1;});
           JS

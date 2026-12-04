@@ -46,7 +46,7 @@
   label{display:block;font-size:12.5px;color:var(--muted);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
   input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);
     background:var(--panel2);color:var(--ink);font-size:14px;font-family:inherit}
-  input:focus,select:focus{outline:none;border-color:var(--brand)}
+  input:focus,select:focus{border-color:var(--brand)}
   .btn{padding:11px 18px;border-radius:10px;border:0;font-weight:700;font-size:14px;cursor:pointer;
     background:linear-gradient(135deg,var(--brand),#3a6fe0);color:#fff;transition:.15s}
   .btn:hover{filter:brightness(1.08)}
@@ -114,6 +114,8 @@
     <button type="button" class="tab" role="tab" id="tab-contacts" aria-controls="contacts" aria-selected="false" data-tab="contacts">2 · Trusted Contact &amp; Successor</button>
     <button type="button" class="tab" role="tab" id="tab-timeline" aria-controls="timeline" aria-selected="false" data-tab="timeline">3 · Retirement Timeline</button>
   </nav>
+
+  <div id="storage-warning" class="note" role="alert" hidden></div>
 
   <!-- ============ TAB 1: ADVISOR VETTING ============ -->
   <section id="advisors" class="tabpane" role="tabpanel" aria-labelledby="tab-advisors" tabindex="0">
@@ -304,9 +306,37 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const money = n => '₱' + Math.round(n).toLocaleString();
+function warnAboutBrowserStorage() {
+  const note = $('#storage-warning');
+  note.textContent = 'Saved browser records could not be read or updated. Existing stored records were not replaced; check browser storage permissions before saving.';
+  note.hidden = false;
+}
+function savedRecordHasExpectedShape(k, value) {
+  if (k === 'advisors') return Array.isArray(value)
+    && value.every(item => item && typeof item === 'object' && Array.isArray(item.checks));
+  if (k === 'contacts') return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return true;
+}
 const store = {
-  get:(k,d)=>{try{return JSON.parse(localStorage.getItem('rg_'+k))??d}catch(e){return d}},
-  set:(k,v)=>localStorage.setItem('rg_'+k,JSON.stringify(v))
+  get:(k,d)=>{
+    try {
+      const raw = localStorage.getItem('rg_'+k);
+      if (raw === null) return d;
+      const value = JSON.parse(raw);
+      if (!savedRecordHasExpectedShape(k,value)) throw new Error('Unexpected stored record');
+      return value;
+    } catch (error) { warnAboutBrowserStorage(); return d; }
+  },
+  set:(k,v)=>{
+    try {
+      const raw = localStorage.getItem('rg_'+k);
+      if (raw !== null && !savedRecordHasExpectedShape(k,JSON.parse(raw))) throw new Error('Unexpected stored record');
+      const serialized = JSON.stringify(v);
+      localStorage.setItem('rg_'+k,serialized);
+      if (localStorage.getItem('rg_'+k) !== serialized) throw new Error('Storage write not verified');
+      return true;
+    } catch (error) { warnAboutBrowserStorage(); return false; }
+  }
 };
 
 /* ---------- Tabs: native buttons, keyboard, deep links and history ---------- */
@@ -341,7 +371,9 @@ guardianTabs.forEach((tab, index) => {
   });
 });
 function restoreGuardianTabFromUrl() {
-  const id = decodeURIComponent(location.hash.slice(1));
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); }
+  catch { id = 'advisors'; }
   activateGuardianTab(guardianTabIds.has(id) ? id : 'advisors');
 }
 window.addEventListener('popstate', restoreGuardianTabFromUrl);
@@ -401,7 +433,8 @@ $('#a_save').onclick=()=>{
     fee:$('#a_fee').value, feedetail:$('#a_feedetail').value.trim(),
     fid:$('#a_fid').value, written:$('#a_written').value, checks:checkDefs()
   };
-  const list=store.get('advisors',[]); list.unshift(a); store.set('advisors',list);
+  const list=store.get('advisors',[]); list.unshift(a);
+  if(!store.set('advisors',list)) return;
   ['a_name','a_contact','a_feedetail'].forEach(i=>$('#'+i).value='');
   ['a_fee','a_fid','a_written'].forEach(i=>$('#'+i).value='');
   $$('.dd').forEach(c=>c.checked=false); liveScore();
@@ -428,11 +461,11 @@ function renderAdvisors(){
       <div class="meta" style="margin-top:6px">Readiness score: <b>${r.overall}%</b></div>
       ${r.flags.length?`<div class="flags">${r.flags.slice(0,6).map(f=>
         `<div class="flag"><span class="pill ${f[0]}" style="flex:0 0 auto">${f[0]==='bad'?'Red':'Check'}</span><span>${esc(f[1])}</span></div>`).join('')}</div>`:''}
-      <div class="row" style="margin-top:12px"><button class="del" data-del="${a.id}">Remove</button></div>
+      <div class="row" style="margin-top:12px"><button class="del" data-del="${a.id}" aria-label="Remove advisor ${esc(a.name)}">Remove</button></div>
     </div>`;
   }).join('');
   $$('[data-del]').forEach(b=>b.onclick=()=>{
-    store.set('advisors',store.get('advisors',[]).filter(x=>x.id!=b.dataset.del));renderAdvisors();
+    if(store.set('advisors',store.get('advisors',[]).filter(x=>x.id!=b.dataset.del))) renderAdvisors();
   });
 }
 renderAdvisors();
@@ -459,6 +492,7 @@ $('#a_export').onclick=()=>{
     </div>`;
   }).join('');
   const w=window.open('','_blank');
+  if(!w){alert('Allow pop-ups for this site, then try exporting again. Your saved records are unchanged.');return;}
   w.document.write('<title>Advisor Scorecards</title><body style="font-family:-apple-system,Segoe UI,Arial,sans-serif;padding:32px;color:#111;max-width:760px;margin:0 auto">'
     +'<h2 style="margin:0 0 2px">Retirement Guardian — Advisor Scorecards</h2>'
     +'<div style="color:#888;font-size:12px;margin-bottom:20px">Due-diligence summary · '+list.length+' advisor'+(list.length>1?'s':'')+'</div>'
@@ -480,7 +514,7 @@ function loadContacts(){
 $('#c_save').onclick=()=>{
   const c={};
   ['t_name','t_rel','t_phone','t_email','t_auth','s_name','s_phone','s_trigger','s_poa','s_docs'].forEach(k=>c[k]=$('#'+k).value.trim?$('#'+k).value.trim():$('#'+k).value);
-  store.set('contacts',c); renderSummary(c);
+  if(store.set('contacts',c)) renderSummary(c);
 };
 const trigLabel={incapacity:'Documented incapacity',death:'Death of primary advisor',both:'Incapacity or advisor exit'};
 const poaLabel={no:'⚠️ None on file yet',poa:'Financial POA in place',both:'Financial POA + healthcare proxy'};
@@ -503,6 +537,7 @@ function renderSummary(c){
 $('#c_print').onclick=()=>{
   const card=$('#printcard'); if(!card){alert('Save your designations first.');return;}
   const w=window.open('','_blank');
+  if(!w){alert('Allow pop-ups for this site, then try printing again. Your saved records are unchanged.');return;}
   w.document.write('<title>Designation Summary</title><body style="font-family:sans-serif;padding:30px;color:#111">'
     +'<h2>Retirement Guardian — Designation Summary</h2>'+card.innerHTML.replace(/var\(--[^)]+\)/g,'#444')+'</body>');
   w.document.close(); w.print();
